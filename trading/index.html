@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta name="robots" content="noindex,nofollow">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trading Firm Telemetry</title>
+<style>
+  :root { --bg:#f5f6fa; --card:#fff; --ink:#2b2d42; --muted:#6b7085; --line:#e7e9f2;
+          --lav:#e4e0fb; --mint:#d5f0e3; --peach:#ffe3d1; --sky:#d9ecfa; --rose:#fbdde4; --accent:#5b54c9; --up:#1f7a54; --down:#b3394f; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 -apple-system,"Segoe UI",Inter,sans-serif; }
+  header { padding:28px 32px 8px; } h1 { margin:0; font-size:24px; } header p { margin:4px 0 0; color:var(--muted); }
+  main { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:20px; padding:20px 32px 48px; }
+  section { background:var(--card); border-radius:18px; padding:20px 22px; box-shadow:0 6px 24px rgba(43,45,66,.07); min-width:0; }
+  section.wide { grid-column:1/-1; }
+  h2 { margin:0 0 12px; font-size:16px; }
+  #kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .kpi { border-radius:14px; padding:12px 14px; background:var(--sky); } .kpi:nth-child(3n+2) { background:var(--lav); } .kpi:nth-child(3n) { background:var(--mint); }
+  .kpi b { display:block; font-size:20px; font-variant-numeric:tabular-nums; } .kpi span { font-size:12px; font-weight:600; color:#4a4e69; }
+  .bar { height:14px; background:var(--line); border-radius:999px; overflow:hidden; margin:14px 0 4px; }
+  .bar > i { display:block; height:100%; background:linear-gradient(90deg,#b9b2f2,#8fd3b6); border-radius:999px; }
+  .meta { color:var(--muted); font-size:13px; } .empty { color:var(--muted); font-style:italic; }
+  .up { color:var(--up); } .down { color:var(--down); }
+  .scroll { overflow-x:auto; } table { border-collapse:collapse; width:100%; font-size:13px; font-variant-numeric:tabular-nums; }
+  th, td { text-align:right; padding:7px 10px; border-top:1px solid var(--line); white-space:nowrap; } th { color:var(--muted); font-weight:600; border-top:0; }
+  th:first-child, td:first-child, td.l, th.l { text-align:left; }
+  .tag { display:inline-block; border-radius:999px; padding:1px 9px; font-size:12px; font-weight:600; background:var(--sky); }
+  .tag.ok { background:var(--mint); } .tag.bad { background:var(--rose); } .tag.warn { background:var(--peach); }
+  .item { border-top:1px solid var(--line); padding:10px 0; } .item:first-of-type { border-top:0; padding-top:0; }
+  svg { width:100%; height:240px; display:block; } #readout { font-size:13px; color:var(--muted); min-height:20px; }
+  .hbar { display:grid; grid-template-columns:130px 1fr 90px; gap:10px; align-items:center; margin:8px 0; font-size:13px; }
+  .hbar div { height:12px; background:var(--line); border-radius:999px; position:relative; overflow:hidden; } .hbar i { position:absolute; top:0; bottom:0; border-radius:999px; }
+  button { font:inherit; font-weight:600; border:0; border-radius:10px; padding:7px 14px; cursor:pointer; background:var(--accent); color:#fff; margin-top:10px; }
+  button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline:3px solid #8f88e8; outline-offset:2px; }
+  label { display:block; font-size:13px; font-weight:600; margin:10px 0 4px; }
+  input, textarea, select { width:100%; font:inherit; padding:8px 10px; border:1px solid #cfd3e3; border-radius:10px; background:#fff; color:var(--ink); }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  #toast { position:fixed; right:24px; bottom:24px; background:var(--ink); color:#fff; padding:10px 16px; border-radius:12px; opacity:0; transition:opacity .2s; } #toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<header><h1>Trading Firm Telemetry</h1><p>Paper trading only · simulated fills with Kraken spot fees · no real orders</p><p class="meta" id="stamp"></p></header>
+<main>
+  <section class="wide"><h2>Paper-trade KPIs</h2><div id="kpis"></div>
+    <div class="bar" id="goalbar" role="progressbar" aria-label="Progress toward +200.00 EUR"><i></i></div><div class="meta" id="goaltext"></div></section>
+  <section class="wide"><h2>Equity curve</h2><svg id="curve" role="img" aria-label="Equity over time"></svg><div id="readout">Move over the chart to read values.</div></section>
+  <section><h2>Strategy performance (net EUR, after fees)</h2><div id="perf"></div></section>
+  <section><h2>Alerts</h2><div id="alerts"></div></section>
+  <section class="wide"><h2>Trade timeline</h2><div class="scroll" id="trades"></div></section>
+  <section class="wide"><h2>Sandbox pipeline</h2><div class="scroll" id="strategies"></div></section>
+  <section class="wide"><h2>CEO bot scoreboard</h2><div class="scroll" id="bots"></div><div class="meta" id="graveyard"></div></section>
+  <section><h2>Recent scores</h2><div id="scores"></div></section>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+// All content is inserted as text nodes, never as HTML.
+function h(tag, props, ...kids) {
+  const el = Object.assign(document.createElement(tag), props || {});
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k);
+  return el;
+}
+function s(tag, attrs) { const el = document.createElementNS(NS, tag); for (const k in attrs) el.setAttribute(k, attrs[k]); return el; }
+const eur = (v, sign) => v == null ? "–" : (sign && v > 0 ? "+" : "") + v.toLocaleString("en-IE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " EUR";
+const num = (v, d = 2) => v == null ? "–" : (+v).toLocaleString("en-IE", { minimumFractionDigits: d, maximumFractionDigits: d });
+const time = t => t ? t.replace("T", " ").slice(0, 16) : "–";
+const cls = v => v > 0 ? "up" : v < 0 ? "down" : "";
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 4000); }
+function table(id, head, rows, empty) {
+  if (!rows.length) return $(id).replaceChildren(h("p", { className: "empty" }, empty));
+  $(id).replaceChildren(h("table", null, h("thead", null, h("tr", null, head.map(c => h("th", { scope: "col" }, c)))), h("tbody", null, rows.map(r => h("tr", null, r.map(c => c instanceof Node ? h("td", null, c) : h("td", null, String(c))))))));
+}
+function drawCurve(points, start, goal) {
+  const svg = $("curve"), W = 900, H = 240, P = { l: 56, r: 12, t: 12, b: 24 };
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("preserveAspectRatio", "none"); svg.replaceChildren();
+  const vals = points.map(p => p.equity).concat([start, start + goal]);
+  const lo = Math.min(...vals) - 10, hi = Math.max(...vals) + 10;
+  const x = i => P.l + (points.length < 2 ? 0 : i / (points.length - 1) * (W - P.l - P.r)), y = v => P.t + (hi - v) / (hi - lo) * (H - P.t - P.b);
+  for (const [v, label, color] of [[start, "start", "#9aa0b8"], [start + goal, "goal", "#58b08c"]]) {
+    svg.append(s("line", { x1: P.l, x2: W - P.r, y1: y(v), y2: y(v), stroke: color, "stroke-dasharray": "5 5", "vector-effect": "non-scaling-stroke" }));
+    const t = s("text", { x: 4, y: y(v) + 4, "font-size": 11, fill: "#6b7085" }); t.textContent = `${label} ${v}`; svg.append(t);
+  }
+  if (!points.length) return;
+  svg.append(s("polyline", { points: points.map((p, i) => `${x(i)},${y(p.equity)}`).join(" "), fill: "none", stroke: "#5b54c9", "stroke-width": 2.5, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
+  const dot = s("circle", { r: 5, fill: "#5b54c9", visibility: "hidden" }); svg.append(dot);
+  svg.onmousemove = e => {
+    const box = svg.getBoundingClientRect(), px = (e.clientX - box.left) / box.width * W;
+    const i = Math.max(0, Math.min(points.length - 1, Math.round((px - P.l) / (W - P.l - P.r) * (points.length - 1))));
+    dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(points[i].equity)); dot.setAttribute("visibility", "visible");
+    $("readout").textContent = `${time(points[i].ts)} UTC · equity ${eur(points[i].equity)} · ${eur(points[i].equity - start, true)} vs start`;
+  };
+}
+async function load() {
+  const d = await loadState(), k = d.kpis;
+  const kpi = (label, value, c) => h("div", { className: "kpi" }, h("span", null, label), h("b", { className: c || "" }, value));
+  $("kpis").replaceChildren(
+    kpi("Starting capital", eur(k.start)), kpi("Current equity", eur(k.equity)),
+    kpi("Net PnL", `${eur(k.net_pnl, true)} (${num(k.net_pnl_pct)} %)`, cls(k.net_pnl)),
+    kpi("Realized", eur(k.realized, true), cls(k.realized)), kpi("Unrealized", eur(k.unrealized, true), cls(k.unrealized)),
+    kpi("Kraken fees paid", eur(k.fees)), kpi("Win rate", k.win_rate == null ? "–" : num(k.win_rate, 1) + " %"),
+    kpi("Max drawdown", num(k.max_drawdown_pct) + " %"), kpi("Open / closed trades", `${k.open_positions} / ${k.trades_closed}`));
+  $("goalbar").firstChild.style.width = k.goal_progress_pct + "%"; $("goalbar").ariaValueNow = Math.round(k.goal_progress_pct);
+  $("goaltext").textContent = `${num(k.goal_progress_pct, 1)} % of the +${num(k.goal)} EUR goal (target equity ${num(k.start + k.goal)} EUR, after all fees)`;
+  drawCurve(d.equity, k.start, k.goal);
+  const perf = d.strategies.filter(x => x.live_trades), max = Math.max(1, ...perf.map(x => Math.abs(x.live_pnl)));
+  $("perf").replaceChildren(...(perf.length ? perf.map(x => h("div", { className: "hbar" }, h("span", null, x.name),
+    h("div", null, h("i", { style: `left:${x.live_pnl < 0 ? 50 - Math.abs(x.live_pnl) / max * 50 : 50}%;width:${Math.abs(x.live_pnl) / max * 50}%;background:${x.live_pnl < 0 ? "#e59aa8" : "#8fd3b6"}` })),
+    h("span", { className: cls(x.live_pnl) }, eur(x.live_pnl, true)))) : [h("p", { className: "empty" }, "No closed paper trades yet.")]));
+  $("alerts").replaceChildren(...(d.alerts.length ? d.alerts.map(a => h("div", { className: "item" }, h("span", { className: "tag " + (a.level === "info" ? "" : "bad") }, a.level), " " + a.message, h("div", { className: "meta" }, time(a.ts) + " UTC"))) : [h("p", { className: "empty" }, "No alerts.")]));
+  table("trades", ["Opened (UTC)", "Pair", "Side", "Size", "Entry", "Exit", "Closed (UTC)", "Reason", "Kraken fee", "Slippage", "Net EUR", "Strategy"],
+    d.trades.map(t => [time(t.entry_ts), t.pair, "long", num(t.qty, 6), num(t.entry_price), t.exit_price == null ? "open" : num(t.exit_price), time(t.exit_ts), t.exit_reason || "–",
+      num(t.fees_eur, 4), num(t.slippage_eur, 4), h("span", { className: cls(t.net_pnl_eur) }, t.net_pnl_eur == null ? "open" : eur(t.net_pnl_eur, true)), t.strategy]), "No trades yet.");
+  table("strategies", ["Strategy", "Verdict", "Market", "OOS trades", "Expectancy / trade", "OOS net", "Max DD", "Win rate", "Why rejected"],
+    d.strategies.map(x => [x.name, h("span", { className: "tag " + (x.status === "validated" ? "ok" : "bad") }, x.status), `${x.pair || ""} ${x.timeframe || ""}`, x.trades ?? "–",
+      eur(x.expectancy_eur, true), eur(x.net_pnl_eur, true), num(x.max_drawdown_pct) + " %", x.win_rate_pct == null ? "–" : x.win_rate_pct + " %", (x.reject_reasons || []).join("; ") || "–"]), "No strategy tested yet.");
+  table("bots", ["Bot", "Role", "Status", "Score", "+", "−", "Since (UTC)"],
+    d.bots.map(b => ["@" + b.name, b.role, h("span", { className: "tag " + (b.status === "active" ? "ok" : "warn") }, b.status), h("b", { className: cls(b.score) }, (b.score > 0 ? "+" : "") + b.score), b.plus, b.minus, time(b.spawned_at)]), "No bots registered.");
+  $("graveyard").textContent = "Graveyard: " + (d.graveyard.length ? d.graveyard.join(", ") : "empty");
+  $("scores").replaceChildren(...(d.scores.length ? d.scores.map(x => h("div", { className: "item" }, h("b", { className: cls(x.delta) }, (x.delta > 0 ? "+1 " : "−1 ")), "@" + x.bot + " — " + x.reason, h("div", { className: "meta" }, `evidence: ${x.evidence} · ${time(x.ts)} UTC`))) : [h("p", { className: "empty" }, "No scores yet.")]));
+}
+
+</script>
+
+<div id="login" style="position:fixed;inset:0;background:#f5f6fa;display:grid;place-items:center;z-index:9">
+ <form id="loginform" style="background:#fff;border-radius:18px;padding:28px;box-shadow:0 6px 24px rgba(43,45,66,.1);width:min(340px,90vw)">
+  <h2 style="margin:0 0 4px">Trading Firm Telemetry</h2><p class="meta" style="margin:0 0 8px">Sign in to view the dashboard.</p>
+  <label for="user">Login</label><input id="user" autocomplete="username" required>
+  <label for="pass">Password</label><input id="pass" type="password" autocomplete="current-password" required>
+  <button type="submit">Sign in</button><p id="loginerr" class="meta down" role="alert" style="min-height:20px;margin:8px 0 0"></p>
+ </form>
+</div>
+<script>
+let KEY = null;
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function loadState() {
+  const blob = await (await fetch("data.json?t=" + Date.now(), { cache: "no-store" })).json();
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(blob.iv) }, KEY, b64(blob.ct));
+  document.getElementById("stamp").textContent = "Data last changed " + blob.updated.replace("T", " ").slice(0, 19) + " UTC · page re-reads it every 10 seconds";
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+document.getElementById("loginform").addEventListener("submit", async e => {
+  e.preventDefault();
+  const err = document.getElementById("loginerr"); err.textContent = "Checking…";
+  try {
+    const blob = await (await fetch("data.json?t=" + Date.now(), { cache: "no-store" })).json();
+    const enc = new TextEncoder(), user = document.getElementById("user").value.trim();
+    const base = await crypto.subtle.importKey("raw", enc.encode(document.getElementById("pass").value), "PBKDF2", false, ["deriveKey"]);
+    const salt = new Uint8Array([...enc.encode(user + ":"), ...b64(blob.salt)]);
+    KEY = await crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: blob.iter, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+    await load();  // throws if login or password is wrong
+    document.getElementById("login").remove(); setInterval(() => load().catch(() => {}), 10000);
+  } catch (x) { KEY = null; err.textContent = "Wrong login or password."; }
+});
+</script>
+</body>
+</html>
