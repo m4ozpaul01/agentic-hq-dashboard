@@ -29,6 +29,8 @@
   .tag.ok { background:var(--mint); } .tag.bad { background:var(--rose); } .tag.warn { background:var(--peach); }
   .item { border-top:1px solid var(--line); padding:10px 0; } .item:first-of-type { border-top:0; padding-top:0; }
   svg { width:100%; height:240px; display:block; } #readout { font-size:13px; color:var(--muted); min-height:20px; }
+  #ranges { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+  #ranges button { margin:0; padding:4px 10px; font-size:12px; background:var(--line); color:var(--ink); } #ranges button[aria-pressed="true"] { background:var(--accent); color:#fff; }
   .hbar { display:grid; grid-template-columns:130px 1fr 90px; gap:10px; align-items:center; margin:8px 0; font-size:13px; }
   .hbar div { height:12px; background:var(--line); border-radius:999px; position:relative; overflow:hidden; } .hbar i { position:absolute; top:0; bottom:0; border-radius:999px; }
   button { font:inherit; font-weight:600; border:0; border-radius:10px; padding:7px 14px; cursor:pointer; background:var(--accent); color:#fff; margin-top:10px; }
@@ -44,7 +46,7 @@
 <main>
   <section class="wide"><h2>Paper-trade KPIs</h2><div id="kpis"></div>
     <div class="bar" id="goalbar" role="progressbar" aria-label="Progress toward +200.00 EUR"><i></i></div><div class="meta" id="goaltext"></div></section>
-  <section class="wide"><h2>Equity curve</h2><svg id="curve" role="img" aria-label="Equity over time"></svg><div id="readout">Move over the chart to read values.</div></section>
+  <section class="wide"><h2>Equity curve</h2><div id="ranges" role="group" aria-label="Chart period"></div><svg id="curve" role="img" aria-label="Equity over time"></svg><div id="readout">Move over the chart to read values.</div></section>
   <section><h2>Strategy performance (net EUR, after fees)</h2><div id="perf"></div></section>
   <section><h2>Alerts</h2><div id="alerts"></div></section>
   <section class="wide"><h2>Trade timeline</h2><div class="scroll" id="trades"></div></section>
@@ -72,25 +74,45 @@ function table(id, head, rows, empty) {
   if (!rows.length) return $(id).replaceChildren(h("p", { className: "empty" }, empty));
   $(id).replaceChildren(h("table", null, h("thead", null, h("tr", null, head.map(c => h("th", { scope: "col" }, c)))), h("tbody", null, rows.map(r => h("tr", null, r.map(c => c instanceof Node ? h("td", null, c) : h("td", null, String(c))))))));
 }
-function drawCurve(points, start, goal) {
-  const svg = $("curve"), W = 900, H = 240, P = { l: 56, r: 12, t: 12, b: 24 };
+const HOUR = 3600e3, DAY = 24 * HOUR;
+const RANGES = [["1 h", HOUR], ["3 h", 3 * HOUR], ["6 h", 6 * HOUR], ["12 h", 12 * HOUR], ["1 d", DAY], ["3 d", 3 * DAY], ["7 d", 7 * DAY], ["14 d", 14 * DAY], ["30 d", 30 * DAY],
+  ["3 mo", 91 * DAY], ["6 mo", 183 * DAY], ["12 mo", 365 * DAY], ["3 y", 3 * 365 * DAY], ["6 y", 6 * 365 * DAY], ["12 y", 12 * 365 * DAY], ["All", Infinity]];
+let range = Infinity, curve = null;
+function drawCurve(all, start, goal) {
+  curve = [all, start, goal];
+  $("ranges").replaceChildren(...RANGES.map(([label, ms]) => h("button", { type: "button", ariaPressed: String(ms === range), onclick: () => { range = ms; drawCurve(...curve); } }, label)));
+  const svg = $("curve"), W = 900, H = 240, P = { l: 62, r: 12, t: 14, b: 26 };
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("preserveAspectRatio", "none"); svg.replaceChildren();
-  const vals = points.map(p => p.equity).concat([start, start + goal]);
-  const lo = Math.min(...vals) - 10, hi = Math.max(...vals) + 10;
-  const x = i => P.l + (points.length < 2 ? 0 : i / (points.length - 1) * (W - P.l - P.r)), y = v => P.t + (hi - v) / (hi - lo) * (H - P.t - P.b);
+  const from = Date.now() - range;
+  let points = all.filter(p => Date.parse(p.ts) >= from);
+  if (!points.length) { $("readout").textContent = "No equity recorded in this period yet."; svg.onmousemove = null; return; }
+  // shortcut: thins in the browser, the whole history is still downloaded; aggregate in /api/state once it passes ~50,000 points.
+  const step = Math.ceil(points.length / 600); points = points.filter((_, i) => i % step === 0 || i === points.length - 1);
+  // The axis fits the data in view: a 2 EUR move on a 1,000 EUR account is otherwise a flat line.
+  const vals = points.map(p => p.equity), pad = Math.max((Math.max(...vals) - Math.min(...vals)) * 0.1, 0.5);
+  const lo = Math.min(...vals) - pad, hi = Math.max(...vals) + pad;
+  const t0 = Date.parse(points[0].ts), t1 = Date.parse(points.at(-1).ts);
+  const x = p => P.l + (t1 === t0 ? 0 : (Date.parse(p.ts) - t0) / (t1 - t0) * (W - P.l - P.r)), y = v => P.t + (hi - v) / (hi - lo) * (H - P.t - P.b);
+  const text = (tx, ty, str, anchor) => { const t = s("text", { x: tx, y: ty, "font-size": 11, fill: "#6b7085", "text-anchor": anchor || "start" }); t.textContent = str; svg.append(t); };
+  text(4, y(hi) + 4, num(hi)); text(4, y(lo) + 4, num(lo));
+  text(P.l, H - 6, time(points[0].ts)); text(W - P.r, H - 6, time(points.at(-1).ts) + " UTC", "end");
   for (const [v, label, color] of [[start, "start", "#9aa0b8"], [start + goal, "goal", "#58b08c"]]) {
+    if (v < lo || v > hi) continue;
     svg.append(s("line", { x1: P.l, x2: W - P.r, y1: y(v), y2: y(v), stroke: color, "stroke-dasharray": "5 5", "vector-effect": "non-scaling-stroke" }));
-    const t = s("text", { x: 4, y: y(v) + 4, "font-size": 11, fill: "#6b7085" }); t.textContent = `${label} ${v}`; svg.append(t);
+    text(W - P.r - 4, y(v) - 4, `${label} ${num(v)}`, "end");
   }
-  if (!points.length) return;
-  svg.append(s("polyline", { points: points.map((p, i) => `${x(i)},${y(p.equity)}`).join(" "), fill: "none", stroke: "#5b54c9", "stroke-width": 2.5, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
+  svg.append(s("polyline", { points: points.map(p => `${x(p)},${y(p.equity)}`).join(" "), fill: "none", stroke: "#5b54c9", "stroke-width": 2.5, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
   const dot = s("circle", { r: 5, fill: "#5b54c9", visibility: "hidden" }); svg.append(dot);
+  const change = points.at(-1).equity - points[0].equity;
+  const summary = `${time(points[0].ts)} → ${time(points.at(-1).ts)} UTC · change in this period ${eur(change, true)} · move over the chart to read values`;
+  $("readout").textContent = summary;
   svg.onmousemove = e => {
     const box = svg.getBoundingClientRect(), px = (e.clientX - box.left) / box.width * W;
-    const i = Math.max(0, Math.min(points.length - 1, Math.round((px - P.l) / (W - P.l - P.r) * (points.length - 1))));
-    dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(points[i].equity)); dot.setAttribute("visibility", "visible");
-    $("readout").textContent = `${time(points[i].ts)} UTC · equity ${eur(points[i].equity)} · ${eur(points[i].equity - start, true)} vs start`;
+    const p = points.reduce((a, b) => Math.abs(x(b) - px) < Math.abs(x(a) - px) ? b : a);
+    dot.setAttribute("cx", x(p)); dot.setAttribute("cy", y(p.equity)); dot.setAttribute("visibility", "visible");
+    $("readout").textContent = `${time(p.ts)} UTC · equity ${eur(p.equity)} · ${eur(p.equity - start, true)} vs start`;
   };
+  svg.onmouseleave = () => { dot.setAttribute("visibility", "hidden"); $("readout").textContent = summary; };
 }
 async function load() {
   const d = await loadState(), k = d.kpis;
