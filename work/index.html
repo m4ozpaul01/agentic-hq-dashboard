@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta name="robots" content="noindex,nofollow">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Work Command Center</title>
+<style>
+  :root { --bg:#f5f6fa; --card:#fff; --ink:#2b2d42; --muted:#6b7085; --line:#e7e9f2;
+          --lav:#e4e0fb; --mint:#d5f0e3; --peach:#ffe3d1; --sky:#d9ecfa; --rose:#fbdde4; --accent:#5b54c9; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 -apple-system,"Segoe UI",Inter,sans-serif; }
+  header { padding:28px 32px 8px; } h1 { margin:0; font-size:24px; } header p { margin:4px 0 0; color:var(--muted); }
+  main { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:20px; padding:20px 32px 48px; }
+  section { background:var(--card); border-radius:18px; padding:20px 22px; box-shadow:0 6px 24px rgba(43,45,66,.07); min-width:0; }
+  section.wide { grid-column:1/-1; }
+  h2 { margin:0 0 12px; font-size:16px; display:flex; align-items:center; gap:8px; }
+  .count { background:var(--lav); border-radius:999px; padding:1px 10px; font-size:12px; font-weight:600; }
+  .item { border-top:1px solid var(--line); padding:12px 0; } .item:first-of-type { border-top:0; padding-top:0; }
+  .meta { color:var(--muted); font-size:13px; } .empty { color:var(--muted); font-style:italic; }
+  .tag { display:inline-block; border-radius:999px; padding:1px 9px; font-size:12px; font-weight:600; background:var(--sky); margin-right:6px; }
+  .tag.warn { background:var(--peach); } .tag.bad { background:var(--rose); } .tag.ok { background:var(--mint); }
+  .bar { height:10px; background:var(--line); border-radius:999px; overflow:hidden; margin:6px 0 2px; }
+  .bar > i { display:block; height:100%; background:linear-gradient(90deg,#b9b2f2,#8fd3b6); border-radius:999px; }
+  pre { white-space:pre-wrap; background:var(--bg); border-radius:12px; padding:12px; margin:8px 0; font:13px/1.45 ui-monospace,Menlo,monospace; max-height:220px; overflow:auto; }
+  button { font:inherit; font-weight:600; border:0; border-radius:10px; padding:7px 14px; cursor:pointer; background:var(--lav); color:var(--ink); margin:4px 6px 0 0; }
+  button.primary { background:var(--accent); color:#fff; } button.soft { background:var(--bg); }
+  button:hover { filter:brightness(.96); } button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline:3px solid #8f88e8; outline-offset:2px; }
+  label { display:block; font-size:13px; font-weight:600; margin:10px 0 4px; }
+  input, textarea, select { width:100%; font:inherit; padding:8px 10px; border:1px solid #cfd3e3; border-radius:10px; background:#fff; color:var(--ink); }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  #toast { position:fixed; right:24px; bottom:24px; background:var(--ink); color:#fff; padding:10px 16px; border-radius:12px; opacity:0; transition:opacity .2s; max-width:60ch; }
+  #toast.show { opacity:1; }
+main button, section:has(#research) { display:none; }
+</style>
+</head>
+<body>
+<header><h1>Work Command Center</h1><p>Company workspace · read-only copy</p><p class="meta" id="stamp"></p></header>
+<main>
+  <section><h2>Projects <span class="count" id="n-projects">0</span></h2><div id="projects"></div></section>
+  <section><h2>Open tasks <span class="count" id="n-tasks">0</span></h2><div id="tasks"></div></section>
+  <section><h2>Meetings &amp; deadlines <span class="count" id="n-deadlines">0</span></h2><div id="deadlines"></div></section>
+  <section class="wide"><h2>Draft replies (Teams / Outlook) <span class="count" id="n-drafts">0</span></h2><div id="drafts"></div></section>
+  <section class="wide"><h2>Wiki review inbox <span class="count" id="n-review">0</span></h2><div id="review"></div></section>
+  <section>
+    <h2>Submit research topic / source</h2>
+    <form id="research">
+      <label for="topic">Topic</label><input id="topic" required maxlength="300">
+      <label for="sources">Sources (one URL per line, optional)</label><textarea id="sources" rows="3"></textarea>
+      <div class="row">
+        <div><label for="priority">Priority</label><select id="priority"><option>medium</option><option>high</option><option>low</option></select></div>
+        <div><label for="depth">Depth</label><select id="depth"><option>quick</option><option>deep</option></select></div>
+      </div>
+      <label for="notes">Notes (optional)</label><input id="notes">
+      <button class="primary" type="submit">Add to research queue</button>
+    </form>
+  </section>
+  <section><h2>Research queue <span class="count" id="n-queue">0</span></h2><div id="queue"></div></section>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+const $ = id => document.getElementById(id);
+// All content is inserted as text nodes, never as HTML.
+function h(tag, props, ...kids) {
+  const el = Object.assign(document.createElement(tag), props || {});
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k);
+  return el;
+}
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 4000); }
+async function post(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  const data = await r.json().catch(() => ({}));
+  toast(r.ok ? (data.result || "Saved") : "Error: " + (data.detail || r.status));
+  if (r.ok) load();
+  return r.ok;
+}
+function fill(id, items, render, emptyText) {
+  $("n-" + id) && ($("n-" + id).textContent = items.length);
+  $(id).replaceChildren(...(items.length ? items.map(render) : [h("p", { className: "empty" }, emptyText)]));
+}
+async function load() {
+  const s = await loadState();
+  fill("projects", s.projects, p => h("div", { className: "item" },
+    h("strong", null, p.title), h("div", { className: "bar", role: "progressbar", ariaValueNow: p.total ? Math.round(p.done / p.total * 100) : 0, ariaLabel: "Progress of " + p.title },
+      h("i", { style: `width:${p.total ? p.done / p.total * 100 : 0}%` })),
+    h("div", { className: "meta" }, `${p.done} of ${p.total} tasks done` + (p.stop_condition ? ` · stop when: ${p.stop_condition}` : ""))), "No projects yet. Georges creates them as Kanban goals.");
+  fill("tasks", s.tasks, t => h("div", { className: "item" },
+    h("span", { className: "tag " + (t.status === "blocked" ? "bad" : t.status === "doing" ? "ok" : "") }, t.status),
+    h("strong", null, t.title), h("div", { className: "meta" }, `#${t.id} · @${t.assignee || "unassigned"} · priority ${t.priority}`)), "No open tasks.");
+  fill("deadlines", s.deadlines, d => h("div", { className: "item" },
+    h("span", { className: "tag warn" }, d.when || "no date"), h("strong", null, d.title || ""), h("div", { className: "meta" }, [d.kind, d.source].filter(Boolean).join(" · "))), "Nothing yet. The Organiser fills this once Teams/Outlook is connected.");
+  fill("drafts", s.drafts, d => h("div", { className: "item" },
+    h("span", { className: "tag" }, d.channel || "draft"), h("strong", null, d.subject || ""), h("div", { className: "meta" }, d.summary || ""),
+    h("pre", null, d.draft || ""),
+    h("button", { className: "primary", onclick: () => navigator.clipboard.writeText(d.draft || "").then(() => toast("Copied. Paste and send it yourself.")) }, "Copy"),
+    h("button", { onclick: () => post(`/api/drafts/${encodeURIComponent(d.id)}/approved`) }, "Mark approved"),
+    h("button", { className: "soft", onclick: () => post(`/api/drafts/${encodeURIComponent(d.id)}/dismissed`) }, "Dismiss")), "No pending drafts.");
+  fill("review", s.review, p => {
+    const act = (action, ask) => () => { const note = ask ? prompt(ask) : ""; if (note !== null) post(`/api/review/${encodeURIComponent(p.name)}/${action}`, { note }); };
+    return h("div", { className: "item" },
+      h("span", { className: "tag" }, p.type || "?"), p.contested && h("span", { className: "tag bad" }, "contested"),
+      p.status !== "proposed" && h("span", { className: "tag warn" }, p.status), h("strong", null, p.title),
+      h("div", { className: "meta" }, "→ " + (p.target || "?") + (p.note ? " · note: " + p.note : "")),
+      p.errors.length ? h("div", { className: "meta" }, "Cannot approve yet: " + p.errors.join("; ")) : null,
+      h("pre", null, p.excerpt),
+      h("button", { className: "primary", disabled: p.errors.length > 0, onclick: act("approve") }, "Approve → Gold"),
+      h("button", { onclick: act("revise", "What should be revised?") }, "Revise"),
+      h("button", { className: "soft", onclick: act("reject", "Reason for rejecting (optional)") }, "Reject"));
+  }, "Inbox empty.");
+  fill("queue", s.queue.slice().reverse(), q => h("div", { className: "item" },
+    h("span", { className: "tag " + (q.status === "done" ? "ok" : q.status === "queued" ? "" : "warn") }, q.status), h("strong", null, q.topic),
+    h("div", { className: "meta" }, `${q.id} · ${q.priority} · ${q.depth} · ${(q.provided_sources || []).length} source(s)`)), "Queue empty.");
+}
+$("research").addEventListener("submit", async e => {
+  e.preventDefault();
+  const body = Object.fromEntries(["topic", "sources", "priority", "depth", "notes"].map(k => [k, $(k).value]));
+  if (await post("/api/research", body)) e.target.reset();
+});
+
+</script>
+
+<div id="login" style="position:fixed;inset:0;background:#f5f6fa;display:grid;place-items:center;z-index:9">
+ <form id="loginform" style="background:#fff;border-radius:18px;padding:28px;box-shadow:0 6px 24px rgba(43,45,66,.1);width:min(340px,90vw)">
+  <h2 style="margin:0 0 4px">Work Command Center</h2><p class="meta" style="margin:0 0 8px">Sign in to view the dashboard.</p>
+  <label for="user">Login</label><input id="user" autocomplete="username" required>
+  <label for="pass">Password</label><input id="pass" type="password" autocomplete="current-password" required>
+  <button type="submit">Sign in</button><p id="loginerr" class="meta" role="alert" style="min-height:20px;margin:8px 0 0;color:#b3394f"></p>
+ </form>
+</div>
+<script>
+let KEY = null;
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function loadState() {
+  const blob = await (await fetch("data.json?t=" + Date.now(), { cache: "no-store" })).json();
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(blob.iv) }, KEY, b64(blob.ct));
+  document.getElementById("stamp").textContent = "Data last changed " + blob.updated.replace("T", " ").slice(0, 19) + " UTC · page re-reads it every 10 seconds";
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+document.getElementById("loginform").addEventListener("submit", async e => {
+  e.preventDefault();
+  const err = document.getElementById("loginerr"); err.textContent = "Checking…";
+  try {
+    const blob = await (await fetch("data.json?t=" + Date.now(), { cache: "no-store" })).json();
+    const enc = new TextEncoder(), user = document.getElementById("user").value.trim();
+    const base = await crypto.subtle.importKey("raw", enc.encode(document.getElementById("pass").value), "PBKDF2", false, ["deriveKey"]);
+    const salt = new Uint8Array([...enc.encode(user + ":"), ...b64(blob.salt)]);
+    KEY = await crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: blob.iter, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+    await load();  // throws if login or password is wrong
+    document.getElementById("login").remove(); setInterval(() => load().catch(() => {}), 10000);
+  } catch (x) { KEY = null; err.textContent = "Wrong login or password."; }
+});
+</script>
+</body>
+</html>
