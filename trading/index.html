@@ -46,7 +46,7 @@
 <main>
   <section class="wide"><h2>Paper-trade KPIs</h2><div id="kpis"></div>
     <div class="bar" id="goalbar" role="progressbar" aria-label="Progress toward +200.00 EUR"><i></i></div><div class="meta" id="goaltext"></div></section>
-  <section class="wide"><h2>Equity curve</h2><div id="ranges" role="group" aria-label="Chart period"></div><svg id="curve" role="img" aria-label="Equity over time"></svg><div id="readout">Move over the chart to read values.</div></section>
+  <section class="wide"><h2>Equity curve</h2><div id="ranges" role="group" aria-label="Chart period"></div><svg id="curve" role="img" aria-label="Equity over time"></svg><div id="readout">Move over the chart to read values.</div><div class="meta">▲ buy · ▼ sell · <span style="color:#1f9d6b">green</span> = trade closed with a gain · <span style="color:#d64560">red</span> = with a loss · grey = still open. Hover a marker for details.</div></section>
   <section><h2>Strategy performance (net EUR, after fees)</h2><div id="perf"></div></section>
   <section><h2>Alerts</h2><div id="alerts"></div></section>
   <section class="wide"><h2>Trade timeline</h2><div class="scroll" id="trades"></div></section>
@@ -77,7 +77,7 @@ function table(id, head, rows, empty) {
 const HOUR = 3600e3, DAY = 24 * HOUR;
 const RANGES = [["1 h", HOUR], ["3 h", 3 * HOUR], ["6 h", 6 * HOUR], ["12 h", 12 * HOUR], ["1 d", DAY], ["3 d", 3 * DAY], ["7 d", 7 * DAY], ["14 d", 14 * DAY], ["30 d", 30 * DAY],
   ["3 mo", 91 * DAY], ["6 mo", 183 * DAY], ["12 mo", 365 * DAY], ["3 y", 3 * 365 * DAY], ["6 y", 6 * 365 * DAY], ["12 y", 12 * 365 * DAY], ["All", Infinity]];
-let range = Infinity, curve = null;
+let range = Infinity, curve = null, trades = [];
 function drawCurve(all, start, goal) {
   curve = [all, start, goal];
   $("ranges").replaceChildren(...RANGES.map(([label, ms]) => h("button", { type: "button", ariaPressed: String(ms === range), onclick: () => { range = ms; drawCurve(...curve); } }, label)));
@@ -102,6 +102,18 @@ function drawCurve(all, start, goal) {
     text(W - P.r - 4, y(v) - 4, `${label} ${num(v)}`, "end");
   }
   svg.append(s("polyline", { points: points.map(p => `${x(p)},${y(p.equity)}`).join(" "), fill: "none", stroke: "#5b54c9", "stroke-width": 2.5, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
+  // Buy (triangle up) and sell (triangle down) of every trade: green = closed with a gain, red = with a loss, grey = still open.
+  for (const t of trades) {
+    const color = t.net_pnl_eur == null ? "#6b7085" : t.net_pnl_eur >= 0 ? "#1f9d6b" : "#d64560";
+    for (const [ts, buy] of [[t.entry_ts, true], [t.exit_ts, false]]) {
+      const at = Date.parse(ts); if (!ts || at < t0 || at > t1) continue;
+      const near = points.reduce((m, q) => Math.abs(Date.parse(q.ts) - at) < Math.abs(Date.parse(m.ts) - at) ? q : m);
+      const cx = x({ ts }), cy = y(near.equity) + (buy ? 12 : -12), d = buy ? -9 : 9;
+      const mark = s("path", { d: `M${cx},${cy + d} L${cx - 6},${cy} L${cx + 6},${cy} Z`, fill: color, stroke: "#fff", "stroke-width": 1, "vector-effect": "non-scaling-stroke" });
+      const tip = s("title", {}); tip.textContent = `${buy ? "Buy" : "Sell"} ${t.pair} · ${time(ts)} UTC · ${t.strategy} · ` + (t.net_pnl_eur == null ? "open" : `result ${eur(t.net_pnl_eur, true)}`);
+      mark.append(tip); svg.append(mark);
+    }
+  }
   const dot = s("circle", { r: 5, fill: "#5b54c9", visibility: "hidden" }); svg.append(dot);
   const change = points.at(-1).equity - points[0].equity;
   const summary = `${time(points[0].ts)} → ${time(points.at(-1).ts)} UTC · change in this period ${eur(change, true)} · move over the chart to read values`;
@@ -125,7 +137,7 @@ async function load() {
     kpi("Max drawdown", num(k.max_drawdown_pct) + " %"), kpi("Open / closed trades", `${k.open_positions} / ${k.trades_closed}`));
   $("goalbar").firstChild.style.width = k.goal_progress_pct + "%"; $("goalbar").ariaValueNow = Math.round(k.goal_progress_pct);
   $("goaltext").textContent = `${num(k.goal_progress_pct, 1)} % of the +${num(k.goal)} EUR goal (target equity ${num(k.start + k.goal)} EUR, after all fees)`;
-  drawCurve(d.equity, k.start, k.goal);
+  trades = d.trades; drawCurve(d.equity, k.start, k.goal);
   const perf = d.strategies.filter(x => x.live_trades), max = Math.max(1, ...perf.map(x => Math.abs(x.live_pnl)));
   $("perf").replaceChildren(...(perf.length ? perf.map(x => h("div", { className: "hbar" }, h("span", null, x.name),
     h("div", null, h("i", { style: `left:${x.live_pnl < 0 ? 50 - Math.abs(x.live_pnl) / max * 50 : 50}%;width:${Math.abs(x.live_pnl) / max * 50}%;background:${x.live_pnl < 0 ? "#e59aa8" : "#8fd3b6"}` })),
