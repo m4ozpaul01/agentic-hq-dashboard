@@ -28,13 +28,16 @@
   .tag { display:inline-block; border-radius:999px; padding:1px 9px; font-size:12px; font-weight:600; background:var(--sky); }
   .tag.ok { background:var(--mint); } .tag.bad { background:var(--rose); } .tag.warn { background:var(--peach); }
   .item { border-top:1px solid var(--line); padding:10px 0; } .item:first-of-type { border-top:0; padding-top:0; }
-  svg { width:100%; height:240px; display:block; } #readout { font-size:13px; color:var(--muted); min-height:20px; }
-  #ranges { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
-  #ranges button { margin:0; padding:4px 10px; font-size:12px; background:var(--line); color:var(--ink); } #ranges button[aria-pressed="true"] { background:var(--accent); color:#fff; }
+  h3 { margin:18px 0 4px; font-size:14px; } h3 span { color:var(--muted); font-weight:400; }
+  #market, #curve { width:100%; display:block; cursor:crosshair; touch-action:pan-y; } #market { height:420px; } #curve { height:220px; }
+  .readout { font-size:13px; color:var(--muted); min-height:20px; margin-bottom:6px; font-variant-numeric:tabular-nums; }
+  .level { paint-order:stroke; stroke:#fff; stroke-width:3px; }
+  .picks { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+  .picks button { margin:0; padding:4px 10px; font-size:12px; background:var(--line); color:var(--ink); } .picks button[aria-pressed="true"] { background:var(--accent); color:#fff; }
   .hbar { display:grid; grid-template-columns:130px 1fr 90px; gap:10px; align-items:center; margin:8px 0; font-size:13px; }
   .hbar div { height:12px; background:var(--line); border-radius:999px; position:relative; overflow:hidden; } .hbar i { position:absolute; top:0; bottom:0; border-radius:999px; }
   button { font:inherit; font-weight:600; border:0; border-radius:10px; padding:7px 14px; cursor:pointer; background:var(--accent); color:#fff; margin-top:10px; }
-  button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline:3px solid #8f88e8; outline-offset:2px; }
+  button:focus-visible, svg:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline:3px solid #8f88e8; outline-offset:2px; }
   label { display:block; font-size:13px; font-weight:600; margin:10px 0 4px; }
   input, textarea, select { width:100%; font:inherit; padding:8px 10px; border:1px solid #cfd3e3; border-radius:10px; background:#fff; color:var(--ink); }
   .row { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
@@ -46,7 +49,11 @@
 <main>
   <section class="wide"><h2>Paper-trade KPIs</h2><div id="kpis"></div>
     <div class="bar" id="goalbar" role="progressbar" aria-label="Progress toward +200.00 EUR"><i></i></div><div class="meta" id="goaltext"></div></section>
-  <section class="wide"><h2>Equity curve</h2><div id="ranges" role="group" aria-label="Chart period"></div><svg id="curve" role="img" aria-label="Equity over time"></svg><div id="readout">Move over the chart to read values.</div><div class="meta">▲ buy · ▼ sell · <span style="color:#1f9d6b">green</span> = trade closed with a gain · <span style="color:#d64560">red</span> = with a loss · grey = still open. Hover a marker for details.</div></section>
+  <section class="wide"><h2>Prices and account value</h2>
+    <div class="picks" id="ranges" role="group" aria-label="Chart period"></div><div class="picks" id="pairs" role="group" aria-label="Coin"></div>
+    <h3 id="market-title"></h3><svg id="market" role="img" tabindex="0" aria-label="Price candles with our buys and sells"></svg><div class="readout" id="market-readout" role="status"></div>
+    <h3 id="curve-title">Account value</h3><svg id="curve" role="img" tabindex="0" aria-label="Account value over time"></svg><div class="readout" id="curve-readout" role="status"></div>
+    <div class="meta">Candles: hollow = the price rose, filled = it fell, thin line = highest to lowest price. ▲ buy · ▼ sell, the tip is the exact price: green = trade closed with a gain, red = with a loss, grey = still open. Point at a chart or use the arrow keys to read values.</div></section>
   <section><h2>Strategy performance (net EUR, after fees)</h2><div id="perf"></div></section>
   <section><h2>Alerts</h2><div id="alerts"></div></section>
   <section class="wide"><h2>Trade timeline</h2><div class="scroll" id="trades"></div></section>
@@ -67,6 +74,7 @@ function h(tag, props, ...kids) {
 function s(tag, attrs) { const el = document.createElementNS(NS, tag); for (const k in attrs) el.setAttribute(k, attrs[k]); return el; }
 const eur = (v, sign) => v == null ? "–" : (sign && v > 0 ? "+" : "") + v.toLocaleString("en-IE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " EUR";
 const num = (v, d = 2) => v == null ? "–" : (+v).toLocaleString("en-IE", { minimumFractionDigits: d, maximumFractionDigits: d });
+const price = v => num(v, v < 10 ? 5 : 2);
 const time = t => t ? t.replace("T", " ").slice(0, 16) : "–";
 const cls = v => v > 0 ? "up" : v < 0 ? "down" : "";
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 4000); }
@@ -74,58 +82,157 @@ function table(id, head, rows, empty) {
   if (!rows.length) return $(id).replaceChildren(h("p", { className: "empty" }, empty));
   $(id).replaceChildren(h("table", null, h("thead", null, h("tr", null, head.map(c => h("th", { scope: "col" }, c)))), h("tbody", null, rows.map(r => h("tr", null, r.map(c => c instanceof Node ? h("td", null, c) : h("td", null, String(c))))))));
 }
-const HOUR = 3600e3, DAY = 24 * HOUR;
+const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const RANGES = [["1 h", HOUR], ["3 h", 3 * HOUR], ["6 h", 6 * HOUR], ["12 h", 12 * HOUR], ["1 d", DAY], ["3 d", 3 * DAY], ["7 d", 7 * DAY], ["14 d", 14 * DAY], ["30 d", 30 * DAY],
   ["3 mo", 91 * DAY], ["6 mo", 183 * DAY], ["12 mo", 365 * DAY], ["3 y", 3 * 365 * DAY], ["6 y", 6 * 365 * DAY], ["12 y", 12 * 365 * DAY], ["All", Infinity]];
-let range = Infinity, curve = null, trades = [];
-function drawCurve(all, start, goal) {
-  curve = [all, start, goal];
-  $("ranges").replaceChildren(...RANGES.map(([label, ms]) => h("button", { type: "button", ariaPressed: String(ms === range), onclick: () => { range = ms; drawCurve(...curve); } }, label)));
-  const svg = $("curve"), W = 900, H = 240, P = { l: 62, r: 12, t: 14, b: 26 };
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("preserveAspectRatio", "none"); svg.replaceChildren();
-  const from = Date.now() - range;
-  let points = all.filter(p => Date.parse(p.ts) >= from);
-  if (!points.length) { $("readout").textContent = "No equity recorded in this period yet."; svg.onmousemove = null; return; }
+const UP = "#2f9e75", DOWN = "#b3394f", GREY = "#6b7085";  // this green and red stay apart for red-green colour blindness
+let range = Infinity, pair = null, state = null;
+const say = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
+const iso = ms => new Date(ms).toISOString();
+const roundStep = raw => { const p = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 5, 10].map(f => f * p).find(f => f >= raw * 0.999); };
+function timeSteps(t0, t1, most) {
+  const want = (t1 - t0) / most, step = [1, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080].map(m => m * MIN).find(m => m >= want), out = [];
+  const add = (t, format) => out.push([t, new Date(t).toLocaleString("en-IE", { timeZone: "UTC", ...format })]);
+  if (step) for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) add(t, t % DAY ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short" });
+  else {
+    const months = [1, 3, 6, 12, 24, 60].find(m => m * 30 * DAY >= want) || 120, d = new Date(t0);
+    for (let m = Math.ceil((d.getUTCFullYear() * 12 + d.getUTCMonth() + 1) / months) * months, t; (t = Date.UTC(Math.floor(m / 12), m % 12)) <= t1; m += months) add(t, m % 12 ? { month: "short" } : { year: "numeric" });
+  }
+  return out;
+}
+// What both charts share: real pixels, round steps on both axes, room for `foot` pixels below the plot.
+function frame(id, t0, t1, lo, hi, foot = 0) {
+  const svg = $(id), W = svg.clientWidth, H = svg.clientHeight, P = { l: 8, r: 68, t: 14, b: 26 + foot };
+  const x = t => P.l + (t - t0) / (t1 - t0 || 1) * (W - P.l - P.r), y = v => P.t + (hi - v) / (hi - lo) * (H - P.t - P.b);
+  const add = (tag, attrs, text) => { const el = s(tag, attrs); if (text != null) el.textContent = text; svg.append(el); return el; };
+  const label = (tx, ty, text, anchor = "start") => add("text", { x: tx, y: ty, "font-size": 11, fill: GREY, "text-anchor": anchor }, text);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.replaceChildren();
+  const step = roundStep((hi - lo) / (H / 45)), digits = Math.max(0, -Math.floor(Math.log10(step)));
+  for (let k = Math.ceil(lo / step); k * step <= hi; k++) {
+    add("line", { x1: P.l, x2: W - P.r, y1: y(k * step), y2: y(k * step), stroke: "#e7e9f2" }); label(W - P.r + 6, y(k * step) + 4, num(k * step || 0, digits));  // || 0: no "-0"
+  }
+  for (const [t, text] of timeSteps(t0, t1, W / 80)) {
+    add("line", { x1: x(t), x2: x(t), y1: P.t, y2: H - 22, stroke: "#e7e9f2" }); if (x(t) > 18) label(x(t), H - 8, text, "middle");
+  }
+  const level = (v, text, left, dy = -5) => { if (v < lo || v > hi) return; add("line", { x1: P.l, x2: W - P.r, y1: y(v), y2: y(v), stroke: GREY, "stroke-width": 1.5, "stroke-dasharray": "6 4" }); label(left ? P.l + 4 : W - P.r - 4, y(v) + dy, text, left ? "start" : "end").classList.add("level"); };
+  // Buy (triangle up, below) and sell (triangle down, above); the tip touches the value.
+  const marker = (t, buy, at, v) => {
+    const el = add("path", { d: `M${x(at)},${y(v)}l-8,${buy ? 14 : -14}h16z`, fill: t.net_pnl_eur == null ? GREY : t.net_pnl_eur >= 0 ? UP : DOWN, stroke: "#2b2d42", "stroke-width": 1.5, "stroke-linejoin": "round" });
+    el.append(s("title", {})); el.firstChild.textContent = `${buy ? "Buy" : "Sell"} ${t.pair} at ${price(buy ? t.entry_price : t.exit_price)} · ${time(buy ? t.entry_ts : t.exit_ts)} UTC · ${t.strategy} · ` + (t.net_pnl_eur == null ? "open" : `result ${eur(t.net_pnl_eur, true)}`);
+  };
+  // The cross follows the pointer or the arrow keys: xs = pixel of every value, vs = its value, note(i) = its text, rest = the text without a pointer.
+  const cross = (xs, vs, digits, note, rest) => {
+    const v = add("line", { y1: P.t, y2: H - 22, stroke: GREY }), h1 = add("line", { x1: P.l, x2: W - P.r, stroke: GREY }), box = add("rect", { x: W - P.r + 2, width: P.r - 2, height: 18, rx: 4, fill: "#2b2d42" });
+    const tag = add("text", { x: W - P.r + 6, "font-size": 11, fill: "#fff" }), near = px => xs.reduce((best, p, i) => Math.abs(p - px) < Math.abs(xs[best] - px) ? i : best, 0);
+    for (const el of [v, h1, box, tag]) el.setAttribute("pointer-events", "none");  // else they cover the tooltips of the triangles
+    const go = (px, py) => {
+      svg.at = px == null ? null : [px, py];  // kept, so that the next refresh does not take the cross away
+      for (const el of [v, h1, box, tag]) el.setAttribute("visibility", px == null ? "hidden" : "visible");
+      if (px == null) return say(id + "-readout", rest);
+      const i = near(px), at = Math.min(H - P.b, Math.max(P.t, py ?? y(vs[i])));
+      v.setAttribute("x1", xs[i]); v.setAttribute("x2", xs[i]); h1.setAttribute("y1", at); h1.setAttribute("y2", at); box.setAttribute("y", at - 9); tag.setAttribute("y", at + 4);
+      tag.textContent = num(hi - (at - P.t) / (H - P.t - P.b) * (hi - lo), digits); say(id + "-readout", note(i));
+    };
+    svg.onpointermove = svg.onpointerdown = e => { const b = svg.getBoundingClientRect(); go(e.clientX - b.left, e.clientY - b.top); };
+    svg.onpointerleave = e => { if (e.pointerType === "mouse") go(null); };  // after a tap the values stay
+    svg.onblur = () => go(null);
+    svg.onkeydown = e => {
+      const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!move) return;
+      e.preventDefault(); go(xs[Math.max(0, Math.min(xs.length - 1, (svg.at ? near(svg.at[0]) : xs.length) + move))]);
+    };
+    go(...(svg.at || [null]));
+  };
+  return { W, H, P, x, y, add, label, level, marker, cross };
+}
+// Nothing to point at: the picture of the last choice must not answer for the new one.
+const mute = (id, text) => { for (const e of ["pointermove", "pointerdown", "pointerleave", "blur", "keydown"]) $(id)["on" + e] = null; say(id + "-readout", text); };
+// Candles come from Kraken's public price list, read by the browser itself. A worker loaded from a data: address has no origin,
+// so Kraken is not told which page asks.
+const SIZES = [[1, "1-minute"], [5, "5-minute"], [15, "15-minute"], [30, "30-minute"], [60, "1-hour"], [240, "4-hour"], [1440, "1-day"], [10080, "1-week"], [21600, "15-day"]];
+const sizeFor = (span, width) => SIZES.find(([m]) => span / (m * MIN) <= Math.min(700, width / 4)) || SIZES.at(-1);  // the finest one with 4 pixels per candle; Kraken sends at most 721
+console.assert(sizeFor(HOUR, 800)[0] === 1 && sizeFor(30 * DAY, 800)[0] === 240 && sizeFor(12 * 365 * DAY, 800)[0] === 21600, "candle sizes");
+const feeds = new Map();  // address -> { asked, rows, digits, failed }
+const kraken = new Worker("data:text/javascript," + encodeURIComponent(
+  'onmessage = async e => { let a; try { a = await (await fetch(e.data)).json(); } catch (x) { a = {}; } postMessage([e.data, a]); };'));
+kraken.onmessage = ({ data: [url, answer] }) => {
+  const f = feeds.get(url), rows = Object.entries(answer.result || {}).find(([key]) => key !== "last")?.[1];
+  f.failed = !rows?.length;
+  if (!f.failed) { f.digits = (rows[0][4].split(".")[1] || "").length; f.rows = rows.map(r => ({ t: r[0] * 1000, o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[6] })); }
+  drawMarket();
+};
+function feed(minutes) {
+  const url = `https://api.kraken.com/0/public/OHLC?pair=${pair.replace("/", "")}&interval=${minutes}`;
+  if (!feeds.has(url)) feeds.set(url, { asked: 0 });
+  const f = feeds.get(url);
+  if (Date.now() - f.asked >= MIN && !(f.rows && document.hidden)) { f.asked = Date.now(); kraken.postMessage(url); }  // at most once a minute
+  return f;
+}
+function drawMarket() {
+  const svg = $("market"), begin = range < Infinity ? Date.now() - range : Math.min(Date.parse(state.equity[0]?.ts) || Infinity, Date.now() - HOUR);
+  const [minutes, size] = sizeFor(Date.now() - begin, svg.clientWidth - 76), ms = minutes * MIN, f = feed(minutes);
+  const rule = state.strategies.find(r => r.status === "validated" && r.pair === pair), mine = state.trades.filter(t => t.pair === pair), open = mine.find(t => t.status === "open");
+  $("market-title").replaceChildren(`${pair}, ${size} candles `, h("span", null, rule ? `· our rule for this coin decides when a ${rule.timeframe} candle closes` : "· no rule may trade this coin right now"));
+  const rows = (f.rows || []).filter(r => r.t + ms > begin);
+  svg.style.opacity = rows.length ? 1 : 0.35;  // the old picture stays, faded, until the new candles are here
+  if (!rows.length) { if (f.failed) svg.replaceChildren(); return mute("market", f.failed ? "Kraken sends no candles right now. Next try within a minute." : "Loading candles…"); }
+  const t0 = rows[0].t, t1 = rows.at(-1).t + ms, seen = ts => ts && Date.parse(ts) >= t0;
+  const inView = rows.flatMap(r => [r.l, r.h]).concat(mine.flatMap(t => [seen(t.entry_ts) && t.entry_price, seen(t.exit_ts) && t.exit_price].filter(Boolean)));
+  const least = Math.min(...inView), most = Math.max(...inView), pad = (most - least) * 0.05 || most * 0.001;
+  const c = frame("market", t0, t1, least - pad, most + pad, 52), { x, y, H, P, W } = c, wide = x(t0 + ms) - x(t0), w = Math.max(1, Math.min(12, wide * 0.7));
+  const path = { upWick: "", downWick: "", up: "", down: "", volume: "" }, base = H - 26, top = Math.max(...rows.map(r => r.v)) || 1;
+  for (const r of rows) {
+    const at = x(r.t + ms / 2), side = r.c >= r.o ? "up" : "down", a = y(Math.max(r.o, r.c)), b = Math.max(a + 1, y(Math.min(r.o, r.c)));
+    path[side + "Wick"] += `M${at},${y(r.h)}V${y(r.l)}`; path[side] += `M${at - w / 2},${a}h${w}V${b}h${-w}Z`; path.volume += `M${at - w / 2},${base}h${w}v${-r.v / top * 36}h${-w}Z`;
+  }
+  c.add("path", { d: path.volume, fill: "#cfcbe9" }); c.label(P.l + 4, base - 40, "volume");
+  c.add("path", { d: path.upWick, stroke: UP }); c.add("path", { d: path.downWick, stroke: DOWN });
+  c.add("path", { d: path.up, stroke: UP, fill: "#fff" }); c.add("path", { d: path.down, stroke: DOWN, fill: DOWN });
+  const last = rows.at(-1), p = v => num(v, f.digits), change = (from, to) => `${to >= from ? "+" : ""}${num((to / from - 1) * 100)} %`, coin = pair.split("/")[0];
+  c.add("rect", { x: W - P.r + 2, y: y(last.c) - 9, width: P.r - 2, height: 18, rx: 4, fill: "#5b54c9" }); c.add("text", { x: W - P.r + 6, y: y(last.c) + 4, "font-size": 11, fill: "#fff" }, p(last.c));
+  if (open) { c.level(open.entry_price, `bought at ${p(open.entry_price)}`, true); c.level(open.stop, `stop at ${p(open.stop)}`, true, 13); }  // left: the newest candles stay free
+  for (const t of mine) {
+    if (seen(t.entry_ts) && t.exit_ts) c.add("line", { x1: x(Date.parse(t.entry_ts)), y1: y(t.entry_price), x2: x(Date.parse(t.exit_ts)), y2: y(t.exit_price), stroke: t.net_pnl_eur >= 0 ? UP : DOWN, "stroke-width": 1.5, "stroke-dasharray": "2 3" });
+    if (seen(t.entry_ts)) c.marker(t, true, Date.parse(t.entry_ts), t.entry_price);
+    if (seen(t.exit_ts)) c.marker(t, false, Date.parse(t.exit_ts), t.exit_price);
+  }
+  const deals = r => mine.flatMap(t => [[t.entry_ts, `bought at ${p(t.entry_price)}`], [t.exit_ts, `sold at ${p(t.exit_price)}, result ${eur(t.net_pnl_eur, true)}`]])
+    .filter(([ts]) => ts && Date.parse(ts) >= r.t && Date.parse(ts) < r.t + ms).map(([, text]) => " · " + text).join("");
+  c.cross(rows.map(r => x(r.t + ms / 2)), rows.map(r => r.c), f.digits, i => {
+    const r = rows[i]; return `${time(iso(r.t))} UTC · open ${p(r.o)} · high ${p(r.h)} · low ${p(r.l)} · close ${p(r.c)} · ${change(r.o, r.c)} · volume ${num(r.v, r.v < 10 ? 2 : 0)} ${coin}${deals(r)}`;
+  }, `Last price ${p(last.c)} EUR · ${change(rows[0].o, last.c)} since ${time(iso(t0))} UTC · highest ${p(Math.max(...rows.map(r => r.h)))} · lowest ${p(Math.min(...rows.map(r => r.l)))}` + (open ? ` · open position: bought at ${p(open.entry_price)}, stop at ${p(open.stop)}` : "") + (f.failed ? " · Kraken does not answer right now, the newest candles may be missing" : ""));
+}
+function drawAccount() {
+  const { start, goal } = state.kpis, from = Date.now() - range;
+  let points = state.equity.map(p => ({ t: Date.parse(p.ts), v: p.equity })).filter(p => p.t >= from);
+  $("curve-title").replaceChildren("Account value ", h("span", null, range < Infinity && points[0]?.t > from + HOUR ? `· the account is younger than this period: it began on ${time(iso(points[0].t))} UTC` : ""));
+  if (!points.length) { $("curve").replaceChildren(); return mute("curve", "No account value recorded in this period yet."); }
   // shortcut: thins in the browser, the whole history is still downloaded; aggregate in /api/state once it passes ~50,000 points.
   const step = Math.ceil(points.length / 600); points = points.filter((_, i) => i % step === 0 || i === points.length - 1);
   // The axis fits the data in view: a 2 EUR move on a 1,000 EUR account is otherwise a flat line.
-  const vals = points.map(p => p.equity), pad = Math.max((Math.max(...vals) - Math.min(...vals)) * 0.1, 0.5);
-  const lo = Math.min(...vals) - pad, hi = Math.max(...vals) + pad;
-  const t0 = Date.parse(points[0].ts), t1 = Date.parse(points.at(-1).ts);
-  const x = p => P.l + (t1 === t0 ? 0 : (Date.parse(p.ts) - t0) / (t1 - t0) * (W - P.l - P.r)), y = v => P.t + (hi - v) / (hi - lo) * (H - P.t - P.b);
-  const text = (tx, ty, str, anchor) => { const t = s("text", { x: tx, y: ty, "font-size": 11, fill: "#6b7085", "text-anchor": anchor || "start" }); t.textContent = str; svg.append(t); };
-  text(4, y(hi) + 4, num(hi)); text(4, y(lo) + 4, num(lo));
-  text(P.l, H - 6, time(points[0].ts)); text(W - P.r, H - 6, time(points.at(-1).ts) + " UTC", "end");
-  for (const [v, label, color] of [[start, "start", "#9aa0b8"], [start + goal, "goal", "#58b08c"]]) {
-    if (v < lo || v > hi) continue;
-    svg.append(s("line", { x1: P.l, x2: W - P.r, y1: y(v), y2: y(v), stroke: color, "stroke-dasharray": "5 5", "vector-effect": "non-scaling-stroke" }));
-    text(W - P.r - 4, y(v) - 4, `${label} ${num(v)}`, "end");
+  const vals = points.map(p => p.v), pad = Math.max((Math.max(...vals) - Math.min(...vals)) * 0.1, 0.5), t0 = points[0].t, t1 = points.at(-1).t;
+  const c = frame("curve", t0, t1, Math.min(...vals) - pad, Math.max(...vals) + pad);
+  c.level(start, `start ${num(start)}`); c.level(start + goal, `goal ${num(start + goal)}`);
+  c.add("polyline", { points: points.map(p => `${c.x(p.t)},${c.y(p.v)}`).join(" "), fill: "none", stroke: "#5b54c9", "stroke-width": 2, "stroke-linejoin": "round" });
+  for (const t of state.trades) for (const [ts, buy] of [[t.entry_ts, true], [t.exit_ts, false]]) {
+    const at = Date.parse(ts); if (!ts || at < t0 || at > t1) continue;
+    c.marker(t, buy, at, points.reduce((m, q) => Math.abs(q.t - at) < Math.abs(m.t - at) ? q : m).v);
   }
-  svg.append(s("polyline", { points: points.map(p => `${x(p)},${y(p.equity)}`).join(" "), fill: "none", stroke: "#5b54c9", "stroke-width": 2.5, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
-  // Buy (triangle up) and sell (triangle down) of every trade: green = closed with a gain, red = with a loss, grey = still open.
-  for (const t of trades) {
-    const color = t.net_pnl_eur == null ? "#6b7085" : t.net_pnl_eur >= 0 ? "#1f9d6b" : "#d64560";
-    for (const [ts, buy] of [[t.entry_ts, true], [t.exit_ts, false]]) {
-      const at = Date.parse(ts); if (!ts || at < t0 || at > t1) continue;
-      const near = points.reduce((m, q) => Math.abs(Date.parse(q.ts) - at) < Math.abs(Date.parse(m.ts) - at) ? q : m);
-      const cx = x({ ts }), cy = y(near.equity) + (buy ? 12 : -12), d = buy ? -9 : 9;
-      const mark = s("path", { d: `M${cx},${cy + d} L${cx - 6},${cy} L${cx + 6},${cy} Z`, fill: color, stroke: "#fff", "stroke-width": 1, "vector-effect": "non-scaling-stroke" });
-      const tip = s("title", {}); tip.textContent = `${buy ? "Buy" : "Sell"} ${t.pair} · ${time(ts)} UTC · ${t.strategy} · ` + (t.net_pnl_eur == null ? "open" : `result ${eur(t.net_pnl_eur, true)}`);
-      mark.append(tip); svg.append(mark);
-    }
-  }
-  const dot = s("circle", { r: 5, fill: "#5b54c9", visibility: "hidden" }); svg.append(dot);
-  const change = points.at(-1).equity - points[0].equity;
-  const summary = `${time(points[0].ts)} → ${time(points.at(-1).ts)} UTC · change in this period ${eur(change, true)} · move over the chart to read values`;
-  $("readout").textContent = summary;
-  svg.onmousemove = e => {
-    const box = svg.getBoundingClientRect(), px = (e.clientX - box.left) / box.width * W;
-    const p = points.reduce((a, b) => Math.abs(x(b) - px) < Math.abs(x(a) - px) ? b : a);
-    dot.setAttribute("cx", x(p)); dot.setAttribute("cy", y(p.equity)); dot.setAttribute("visibility", "visible");
-    $("readout").textContent = `${time(p.ts)} UTC · equity ${eur(p.equity)} · ${eur(p.equity - start, true)} vs start`;
-  };
-  svg.onmouseleave = () => { dot.setAttribute("visibility", "hidden"); $("readout").textContent = summary; };
+  c.cross(points.map(p => c.x(p.t)), vals, 2, i => `${time(iso(points[i].t))} UTC · account ${eur(vals[i])} · ${eur(vals[i] - start, true)} since the start`,
+    `${time(iso(t0))} → ${time(iso(t1))} UTC · change in this period ${eur(vals.at(-1) - vals[0], true)}`);
 }
+function picks(id, items, current, pick) {  // buttons are built once, so that a refresh does not take the keyboard focus away
+  const box = $(id);
+  if (box.dataset.items !== String(items)) { box.dataset.items = items; box.replaceChildren(...items.map(([label, value]) => h("button", { type: "button", onclick: () => { pick(value); drawCharts(); } }, label))); }
+  [...box.children].forEach((b, i) => b.setAttribute("aria-pressed", items[i][1] === current));
+}
+function drawCharts() {
+  picks("ranges", RANGES, range, v => range = v);
+  const pairs = [...new Set([...state.trades.filter(t => t.status === "open"), ...state.strategies.filter(r => r.status === "validated"), ...state.trades, ...state.strategies].map(r => r.pair).filter(Boolean))];
+  pair ??= pairs[0] || "BTC/EUR";
+  picks("pairs", pairs.sort().map(v => [v, v]), pair, v => pair = v);
+  drawMarket(); drawAccount();
+}
+for (const change of ["resize", "visibilitychange"]) addEventListener(change, () => state && drawCharts());
 async function load() {
   const d = await loadState(), k = d.kpis;
   const kpi = (label, value, c) => h("div", { className: "kpi" }, h("span", null, label), h("b", { className: c || "" }, value));
@@ -137,14 +244,14 @@ async function load() {
     kpi("Max drawdown", num(k.max_drawdown_pct) + " %"), kpi("Open / closed trades", `${k.open_positions} / ${k.trades_closed}`));
   $("goalbar").firstChild.style.width = k.goal_progress_pct + "%"; $("goalbar").ariaValueNow = Math.round(k.goal_progress_pct);
   $("goaltext").textContent = `${num(k.goal_progress_pct, 1)} % of the +${num(k.goal)} EUR goal (target equity ${num(k.start + k.goal)} EUR, after all fees)`;
-  trades = d.trades; drawCurve(d.equity, k.start, k.goal);
+  state = d; drawCharts();
   const perf = d.strategies.filter(x => x.live_trades), max = Math.max(1, ...perf.map(x => Math.abs(x.live_pnl)));
   $("perf").replaceChildren(...(perf.length ? perf.map(x => h("div", { className: "hbar" }, h("span", null, x.name),
     h("div", null, h("i", { style: `left:${x.live_pnl < 0 ? 50 - Math.abs(x.live_pnl) / max * 50 : 50}%;width:${Math.abs(x.live_pnl) / max * 50}%;background:${x.live_pnl < 0 ? "#e59aa8" : "#8fd3b6"}` })),
     h("span", { className: cls(x.live_pnl) }, eur(x.live_pnl, true)))) : [h("p", { className: "empty" }, "No closed paper trades yet.")]));
   $("alerts").replaceChildren(...(d.alerts.length ? d.alerts.map(a => h("div", { className: "item" }, h("span", { className: "tag " + (a.level === "info" || a.resolved ? "" : "bad") }, a.level), " " + a.message, h("div", { className: "meta" }, time(a.ts) + " UTC · " + (a.resolved ? "over since " + time(a.resolved) + " UTC" : "open")))) : [h("p", { className: "empty" }, "No alerts.")]));
   table("trades", ["Opened (UTC)", "Pair", "Side", "Size", "Entry", "Exit", "Closed (UTC)", "Reason", "Kraken fee", "Slippage", "Net EUR", "Strategy"],
-    d.trades.map(t => [time(t.entry_ts), t.pair, "long", num(t.qty, 6), num(t.entry_price), t.exit_price == null ? "open" : num(t.exit_price), time(t.exit_ts), t.exit_reason || "–",
+    d.trades.map(t => [time(t.entry_ts), t.pair, "long", num(t.qty, 6), price(t.entry_price), t.exit_price == null ? "open" : price(t.exit_price), time(t.exit_ts), t.exit_reason || "–",
       num(t.fees_eur, 4), num(t.slippage_eur, 4), h("span", { className: cls(t.net_pnl_eur) }, t.net_pnl_eur == null ? "open" : eur(t.net_pnl_eur, true)), t.strategy]), "No trades yet.");
   table("strategies", ["Strategy", "Verdict", "Market", "OOS trades", "Expectancy / trade", "OOS net", "Max DD", "Win rate", "Why rejected"],
     d.strategies.map(x => [x.name, h("span", { className: "tag " + (x.status === "validated" ? "ok" : "bad") }, x.status), `${x.pair || ""} ${x.timeframe || ""}`, x.trades ?? "–",
