@@ -142,7 +142,7 @@ async function load() {
   $("perf").replaceChildren(...(perf.length ? perf.map(x => h("div", { className: "hbar" }, h("span", null, x.name),
     h("div", null, h("i", { style: `left:${x.live_pnl < 0 ? 50 - Math.abs(x.live_pnl) / max * 50 : 50}%;width:${Math.abs(x.live_pnl) / max * 50}%;background:${x.live_pnl < 0 ? "#e59aa8" : "#8fd3b6"}` })),
     h("span", { className: cls(x.live_pnl) }, eur(x.live_pnl, true)))) : [h("p", { className: "empty" }, "No closed paper trades yet.")]));
-  $("alerts").replaceChildren(...(d.alerts.length ? d.alerts.map(a => h("div", { className: "item" }, h("span", { className: "tag " + (a.level === "info" ? "" : "bad") }, a.level), " " + a.message, h("div", { className: "meta" }, time(a.ts) + " UTC"))) : [h("p", { className: "empty" }, "No alerts.")]));
+  $("alerts").replaceChildren(...(d.alerts.length ? d.alerts.map(a => h("div", { className: "item" }, h("span", { className: "tag " + (a.level === "info" || a.resolved ? "" : "bad") }, a.level), " " + a.message, h("div", { className: "meta" }, time(a.ts) + " UTC · " + (a.resolved ? "over since " + time(a.resolved) + " UTC" : "open")))) : [h("p", { className: "empty" }, "No alerts.")]));
   table("trades", ["Opened (UTC)", "Pair", "Side", "Size", "Entry", "Exit", "Closed (UTC)", "Reason", "Kraken fee", "Slippage", "Net EUR", "Strategy"],
     d.trades.map(t => [time(t.entry_ts), t.pair, "long", num(t.qty, 6), num(t.entry_price), t.exit_price == null ? "open" : num(t.exit_price), time(t.exit_ts), t.exit_reason || "–",
       num(t.fees_eur, 4), num(t.slippage_eur, 4), h("span", { className: cls(t.net_pnl_eur) }, t.net_pnl_eur == null ? "open" : eur(t.net_pnl_eur, true)), t.strategy]), "No trades yet.");
